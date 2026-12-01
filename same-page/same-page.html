@@ -1,0 +1,387 @@
+<title>Same Page</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Inter:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: one reading column. A team pulse up top, the manager's composer, then a feed where every update carries its own read receipts. */
+:root {
+  --bg: #F2F4F7; --surface: #FFFFFF; --ink: #141C33; --muted: #586277; --line: #DDE2EA;
+  --accent: #2B53DD; --accent-ink: #FFFFFF; --accent-soft: #E5EBFD;
+  --ok: #13805A; --ok-soft: #DFF2EA; --late: #C23A3A; --late-soft: #FBE6E6; --soon: #9A6100; --soon-soft: #FAEFD9;
+  --display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --body: Inter, "Segoe UI", system-ui, sans-serif;
+  --r: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0E1320; --surface: #161D2E; --ink: #E8ECF6; --muted: #9AA3B8; --line: #283149;
+    --accent: #85A0FF; --accent-ink: #0E1320; --accent-soft: #1E2947;
+    --ok: #4CC793; --ok-soft: #14301F; --late: #FF8080; --late-soft: #371C21; --soon: #E7B24A; --soon-soft: #362B15;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0E1320; --surface: #161D2E; --ink: #E8ECF6; --muted: #9AA3B8; --line: #283149;
+  --accent: #85A0FF; --accent-ink: #0E1320; --accent-soft: #1E2947;
+  --ok: #4CC793; --ok-soft: #14301F; --late: #FF8080; --late-soft: #371C21; --soon: #E7B24A; --soon-soft: #362B15;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font: 400 15px/1.55 var(--body); }
+.wrap { max-width: 760px; margin: 0 auto; padding-block: 28px 64px;
+        padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+        display: grid; gap: 20px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* header */
+.top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; }
+.brand h1 { font-size: 40px; font-weight: 800; letter-spacing: -.02em; line-height: 1; display: flex; align-items: center; gap: 10px; }
+.brand p { margin: 6px 0 0; color: var(--muted); }
+.mark { width: 34px; height: 34px; flex: none; }
+.me { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.me img { width: 28px; height: 28px; border-radius: 50%; }
+.role { text-transform: uppercase; letter-spacing: .08em; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); }
+
+/* pulse */
+.pulse { display: flex; flex-wrap: wrap; gap: 8px 28px; align-items: baseline; padding: 16px 0; border-block: 1px solid var(--line); }
+.pulse b { font-family: var(--display); font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; margin-right: 6px; }
+.pulse span { color: var(--muted); }
+
+/* banners and notes */
+.note { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px;
+        display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
+.note p { margin: 0; min-width: 0; flex: 1 1 260px; }
+.note.err { border-color: var(--late); background: var(--late-soft); }
+
+/* composer */
+.compose { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 18px; display: grid; gap: 12px; }
+.compose h2 { font-size: 20px; }
+.compose label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.compose input, .compose textarea, .compose select { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--bg); width: 100%; min-width: 0; }
+.compose textarea { min-height: 96px; resize: vertical; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; }
+.row > label { flex: 1 1 180px; }
+.formfoot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.hint { color: var(--muted); font-size: 13px; margin: 0; flex: 1 1 240px; }
+
+.btn { border: 0; border-radius: 10px; padding: 10px 16px; font-weight: 700; cursor: pointer; background: var(--accent); color: var(--accent-ink); }
+.btn:hover { filter: brightness(1.06); }
+.btn:disabled { opacity: .55; cursor: default; filter: none; }
+.btn.ghost { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+.btn.danger { background: var(--late); color: var(--surface); }
+.link { background: none; border: 0; padding: 4px 0; color: var(--accent); font-weight: 600; cursor: pointer; }
+
+/* tabs */
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.tab { border: 1px solid var(--line); background: var(--surface); border-radius: 99px; padding: 7px 14px; font-weight: 600; cursor: pointer; color: var(--muted); }
+.tab[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+
+/* feed */
+.feed { display: grid; gap: 14px; }
+.post { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 18px; display: grid; gap: 10px; }
+.post.mine-due { border-color: var(--accent); }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; color: var(--muted); font-size: 13px; }
+.chip { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 3px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }
+.chip.k-safety { background: var(--late-soft); color: var(--late); }
+.chip.k-schedule { background: var(--soon-soft); color: var(--soon); }
+.chip.k-policy { background: var(--ok-soft); color: var(--ok); }
+.post h3 { font-size: 22px; font-weight: 800; letter-spacing: -.01em; line-height: 1.2; }
+.post .body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 65ch; }
+.foot { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding-top: 10px; border-top: 1px dashed var(--line); }
+.receipts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.stack { display: flex; }
+.stack img, .stack .more { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--surface); margin-left: -8px; }
+.stack img:first-child { margin-left: 0; }
+.stack .more { display: grid; place-items: center; background: var(--line); font-size: 11px; font-weight: 700; color: var(--muted); }
+.count { font-weight: 600; font-variant-numeric: tabular-nums; }
+.bar { width: 120px; height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--ok); }
+.due { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 99px; background: var(--soon-soft); color: var(--soon); }
+.due.late { background: var(--late-soft); color: var(--late); }
+.due.done { background: var(--ok-soft); color: var(--ok); }
+.ack { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.confirmed { color: var(--ok); font-weight: 700; display: flex; align-items: center; gap: 6px; }
+.who { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; background: var(--bg); border-radius: 10px; padding: 12px; }
+.who h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.who ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.who li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.who li img { width: 22px; height: 22px; border-radius: 50%; flex: none; }
+.who li span { overflow-wrap: anywhere; }
+.who li small { color: var(--muted); margin-left: auto; white-space: nowrap; }
+.empty { text-align: center; padding: 40px 20px; color: var(--muted); background: var(--surface); border: 1px dashed var(--line); border-radius: var(--r); }
+.empty h3 { color: var(--ink); font-size: 20px; margin-bottom: 6px; }
+.confirmdel { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+@media (prefers-reduced-motion: no-preference) { .post { transition: border-color .2s; } }
+@media (max-width: 480px) { .brand h1 { font-size: 32px; } .post h3 { font-size: 19px; } .bar { width: 80px; } }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <h1>
+        <svg class="mark" viewBox="0 0 34 34" aria-hidden="true">
+          <rect x="3" y="5" width="20" height="25" rx="3" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2"/>
+          <rect x="11" y="3" width="20" height="25" rx="3" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>
+          <path d="M15.5 16l3.5 3.5 7-7.5" fill="none" stroke="var(--ok)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        Same Page
+      </h1>
+      <p>Team updates everyone confirms they've read.</p>
+    </div>
+    <div class="me" id="me"></div>
+  </header>
+
+  <section class="pulse" id="pulse" aria-live="polite"><span>Loading your team's updates…</span></section>
+
+  <div id="banner"></div>
+
+  <form class="compose" id="compose" hidden novalidate>
+    <h2>Post an update</h2>
+    <label for="f-title">Headline
+      <input id="f-title" maxlength="90" placeholder="New break schedule starts Monday" required>
+    </label>
+    <label for="f-body">Details
+      <textarea id="f-body" maxlength="1500" placeholder="What changes, who it affects, and what people need to do."></textarea>
+    </label>
+    <div class="row">
+      <label for="f-kind">Type
+        <select id="f-kind">
+          <option value="heads">Heads-up</option>
+          <option value="schedule">Schedule</option>
+          <option value="policy">Policy</option>
+          <option value="safety">Safety</option>
+        </select>
+      </label>
+      <label for="f-due">Confirm by (optional)
+        <input id="f-due" type="date">
+      </label>
+    </div>
+    <div class="formfoot">
+      <p class="hint" id="compose-msg">Your team taps <b>Got it</b> to confirm. You'll see who has and who hasn't.</p>
+      <button class="btn" id="f-post" type="submit">Post update</button>
+    </div>
+  </form>
+
+  <nav class="tabs" id="tabs" aria-label="Filter updates"></nav>
+  <section class="feed" id="feed" aria-live="polite"></section>
+</div>
+
+<script>
+const KINDS = { heads: 'Heads-up', schedule: 'Schedule', policy: 'Policy', safety: 'Safety' };
+const S = {
+  db: null, user: null, me: null, admin: false, canWrite: null,
+  posts: [], people: [], gotPosts: false, gotPeople: false, slow: false, offline: false, error: '',
+  readOnly: false, filter: null, open: new Set(), confirmDel: null, busy: new Set(), flash: ''
+};
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') n.className = v; else if (k === 'text') n.textContent = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (v !== false && v != null) n.setAttribute(k, v === true ? '' : v);
+  }
+  kids.flat().forEach(c => c != null && n.append(c));
+  return n;
+};
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const fmtDay = ymd => { const [y, m, d] = ymd.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }); };
+const fmtWhen = iso => iso ? new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+const myDoc = () => S.people.find(p => p.id === S.me);
+const teamFor = post => S.people.filter(p => p.id !== post.author);
+const hasSeen = (person, post) => !!(person.seen && person.seen[post.id]);
+
+// ---------- data ----------
+async function start() {
+  render();
+  if (!window.claude || !window.claude.use) { S.offline = true; return render(); }
+  const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
+  if (!db) { S.offline = true; return render(); }
+  S.db = db; S.user = user;
+  if (user) {
+    [S.me, S.admin, S.canWrite] = await Promise.all([user.id(), user.canEdit(), user.can('data.write')]);
+  }
+  S.filter = S.admin ? 'all' : 'mine';
+  const timer = setTimeout(() => { if (!S.gotPosts) { S.slow = true; render(); } }, 10000);
+  db.collection('posts').orderBy('createdAt', 'desc').onSnapshot(snap => {
+    S.posts = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (!snap.metadata.fromCache) { S.gotPosts = true; S.slow = false; clearTimeout(timer); }
+    render();
+  }, e => { clearTimeout(timer); S.error = "Updates couldn't be loaded. Reload the page to try again."; S.gotPosts = true; render(); });
+  db.collection('people').onSnapshot(snap => {
+    S.people = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (!snap.metadata.fromCache) S.gotPeople = true;
+    render();
+  }, () => { S.gotPeople = true; render(); });
+}
+
+async function writeMine(patch) {
+  if (!S.me) { S.flash = 'Sign in to claude.ai so your confirmation is saved under your name.'; return render(); }
+  const ref = S.db.doc('people/' + S.me);
+  try {
+    if (myDoc()) await ref.update(patch);
+    else await ref.set({ joinedAt: new Date().toISOString(), seen: {}, ...patch });
+  } catch (e) {
+    if (e && e.code === 'invalid_argument') { S.readOnly = true; S.flash = "You can read updates but can't confirm them yet. Ask your manager to give you Contributor access."; }
+    else S.flash = "That didn't save. Check your connection and try again.";
+    render();
+  }
+}
+async function ack(post) {
+  S.busy.add(post.id); render();
+  await writeMine({ seen: { [post.id]: new Date().toISOString() } });
+  S.busy.delete(post.id); render();
+}
+async function join() { await writeMine({}); }
+
+document.getElementById('compose').addEventListener('submit', async e => {
+  e.preventDefault();
+  const title = document.getElementById('f-title').value.trim();
+  const body = document.getElementById('f-body').value.trim();
+  const msg = document.getElementById('compose-msg'), btn = document.getElementById('f-post');
+  if (!title) { msg.textContent = 'Add a headline so people know what this is about.'; document.getElementById('f-title').focus(); return; }
+  btn.disabled = true; btn.textContent = 'Posting…';
+  try {
+    await S.db.collection('posts').add({
+      title, body, kind: document.getElementById('f-kind').value, due: document.getElementById('f-due').value || '',
+      author: S.me || '', createdAt: new Date().toISOString()
+    });
+    e.target.reset();
+    msg.textContent = 'Posted. Your team will see it the next time they open Same Page.';
+  } catch (err) {
+    msg.textContent = err && err.code === 'quota_exceeded' ? 'This page is full. Delete a few old updates, then post again.' : "That didn't post. Check your connection and try again.";
+  }
+  btn.disabled = false; btn.textContent = 'Post update';
+});
+async function del(post) {
+  try { await S.db.doc('posts/' + post.id).delete(); } catch { S.flash = "That update couldn't be deleted. Try again."; }
+  S.confirmDel = null; render();
+}
+
+// ---------- render ----------
+let renderSeq = 0;
+async function render() {
+  const seq = ++renderSeq;
+  const ids = [...new Set([...S.people.map(p => p.id), ...S.posts.map(p => p.author).filter(Boolean), S.me].filter(Boolean))];
+  const ps = S.user && ids.length ? await S.user.profiles(ids) : {};
+  if (seq !== renderSeq) return;
+  const prof = id => ps[id] || { name: '', avatarUrl: '' };
+  const nameOf = id => id === S.me ? 'You' : (prof(id).name || 'A teammate');
+
+  // who's viewing
+  const meBox = document.getElementById('me'); meBox.replaceChildren();
+  if (S.me) {
+    const p = prof(S.me);
+    if (p.avatarUrl) meBox.append(el('img', { src: p.avatarUrl, alt: '' }));
+    meBox.append(el('span', { text: p.name || 'You' }));
+    meBox.append(el('span', { class: 'role', text: S.admin ? 'Manager' : 'Team' }));
+  }
+  document.getElementById('compose').hidden = !S.admin || !S.db;
+
+  // pulse
+  const pulse = document.getElementById('pulse'); pulse.replaceChildren();
+  const banner = document.getElementById('banner'); banner.replaceChildren();
+  const feed = document.getElementById('feed'); feed.replaceChildren();
+  const tabs = document.getElementById('tabs'); tabs.replaceChildren();
+
+  if (S.offline) {
+    pulse.append(el('span', { text: 'Open this page on claude.ai while signed in to see and confirm your team’s updates.' }));
+    return;
+  }
+  if (!S.gotPosts) {
+    pulse.append(el('span', { text: S.slow ? "Your team's updates can't be reached yet. Check your connection; this page keeps trying." : "Loading your team's updates…" }));
+    return;
+  }
+  const mine = myDoc();
+  const waitingOnMe = S.posts.filter(p => p.author !== S.me && !(mine && hasSeen(mine, p)));
+  const stillOpen = S.posts.filter(p => { const t = teamFor(p); return t.length && t.some(x => !hasSeen(x, p)); });
+  if (S.admin) {
+    pulse.append(el('div', {}, el('b', { text: String(S.people.filter(p => p.id !== S.me).length) }), el('span', { text: 'on the team list' })));
+    pulse.append(el('div', {}, el('b', { text: String(stillOpen.length) }), el('span', { text: stillOpen.length === 1 ? 'update still waiting on someone' : 'updates still waiting on someone' })));
+  } else {
+    pulse.append(waitingOnMe.length
+      ? el('div', {}, el('b', { text: String(waitingOnMe.length) }), el('span', { text: waitingOnMe.length === 1 ? 'update needs your OK' : 'updates need your OK' }))
+      : el('div', {}, el('b', { text: '✓' }), el('span', { text: "You're on the same page. Nothing new to confirm." })));
+  }
+
+  // banners
+  if (S.error) banner.append(el('div', { class: 'note err' }, el('p', { text: S.error })));
+  if (S.flash) banner.append(el('div', { class: 'note err' }, el('p', { text: S.flash }), el('button', { class: 'link', type: 'button', text: 'Dismiss', onclick: () => { S.flash = ''; render(); } })));
+  if (S.gotPeople && S.me && !mine && !S.admin && !S.readOnly) {
+    banner.append(el('div', { class: 'note' },
+      el('p', { text: 'Add yourself to the team list so your manager can see when you’re caught up.' }),
+      el('button', { class: 'btn', type: 'button', text: 'Join the team list', onclick: join })));
+  }
+  if (S.admin && S.gotPeople && S.people.filter(p => p.id !== S.me).length === 0) {
+    banner.append(el('div', { class: 'note' }, el('p', { text: 'Nobody is on the team list yet. Share this page with your team as Contributors. When they open it and tap Join or Got it, they’ll appear here.' })));
+  }
+
+  // tabs
+  const tabDefs = S.admin ? [['all', `All updates (${S.posts.length})`], ['open', `Still waiting (${stillOpen.length})`]]
+                          : [['mine', `Needs your OK (${waitingOnMe.length})`], ['all', `All updates (${S.posts.length})`]];
+  tabDefs.forEach(([k, label]) => tabs.append(el('button', { class: 'tab', type: 'button', 'aria-pressed': String(S.filter === k), text: label, onclick: () => { S.filter = k; render(); } })));
+
+  // feed
+  const list = S.filter === 'mine' ? waitingOnMe : S.filter === 'open' ? stillOpen : S.posts;
+  if (!list.length) {
+    feed.append(S.posts.length
+      ? el('div', { class: 'empty' }, el('h3', { text: S.filter === 'mine' ? 'All caught up' : 'Everyone has confirmed' }), el('p', { text: S.filter === 'mine' ? 'You’ve confirmed every update. New ones will show up here.' : 'Every update has been confirmed by everyone on the team list.' }))
+      : el('div', { class: 'empty' }, el('h3', { text: 'No updates yet' }), el('p', { text: S.admin ? 'Post your first update above: a schedule change, a new policy, or a safety reminder.' : 'When your manager posts an update, it will show up here for you to confirm.' })));
+    return;
+  }
+  const today = todayStr();
+  list.forEach(post => {
+    const team = teamFor(post), yes = team.filter(p => hasSeen(p, post)), no = team.filter(p => !hasSeen(p, post));
+    const iSaw = mine && hasSeen(mine, post), isAuthor = post.author && post.author === S.me;
+    const allIn = team.length > 0 && no.length === 0;
+    const kind = KINDS[post.kind] ? post.kind : 'heads';
+
+    let due = null;
+    if (post.due) {
+      const late = post.due < today && !allIn;
+      due = el('span', { class: 'due' + (allIn ? ' done' : late ? ' late' : ''), text: allIn ? 'Everyone confirmed' : (late ? 'Was due ' : 'Confirm by ') + fmtDay(post.due) });
+    }
+    const stack = el('div', { class: 'stack', 'aria-hidden': 'true' });
+    yes.slice(0, 5).forEach(p => stack.append(el('img', { src: prof(p.id).avatarUrl, alt: '' })));
+    if (yes.length > 5) stack.append(el('span', { class: 'more', text: '+' + (yes.length - 5) }));
+    const bar = el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: `width:${team.length ? Math.round(100 * yes.length / team.length) : 0}%` }));
+
+    let action;
+    if (isAuthor) action = null;
+    else if (iSaw) action = el('span', { class: 'confirmed', text: '✓ You confirmed ' + fmtWhen(mine.seen[post.id]) });
+    else action = el('button', { class: 'btn', type: 'button', disabled: S.busy.has(post.id) || S.readOnly, text: S.busy.has(post.id) ? 'Saving…' : 'Got it', onclick: () => ack(post) });
+
+    const open = S.open.has(post.id);
+    const toggle = el('button', { class: 'link', type: 'button', 'aria-expanded': String(open), text: open ? 'Hide who' : 'See who', onclick: () => { open ? S.open.delete(post.id) : S.open.add(post.id); render(); } });
+
+    const card = el('article', { class: 'post' + (!isAuthor && !iSaw ? ' mine-due' : '') },
+      el('div', { class: 'meta' }, el('span', { class: 'chip k-' + kind, text: KINDS[kind] }),
+        el('span', { text: `Posted ${fmtWhen(post.createdAt)}${post.author ? ' by ' + nameOf(post.author) : ''}` }), due),
+      el('h3', { text: post.title || 'Untitled update' }),
+      post.body ? el('p', { class: 'body', text: post.body }) : null,
+      el('div', { class: 'foot' },
+        el('div', { class: 'receipts' }, yes.length ? stack : null, bar,
+          el('span', { class: 'count', text: team.length ? `${yes.length} of ${team.length} confirmed` : 'No one on the team list yet' }), toggle),
+        el('div', { class: 'ack' }, action)));
+
+    if (open) {
+      const ulYes = el('ul'), ulNo = el('ul');
+      yes.forEach(p => ulYes.append(el('li', {}, el('img', { src: prof(p.id).avatarUrl, alt: '' }), el('span', { text: nameOf(p.id) }), el('small', { text: fmtWhen(p.seen[post.id]) }))));
+      no.forEach(p => ulNo.append(el('li', {}, el('img', { src: prof(p.id).avatarUrl, alt: '' }), el('span', { text: nameOf(p.id) }))));
+      if (!yes.length) ulYes.append(el('li', {}, el('span', { text: 'Nobody yet' })));
+      if (!no.length) ulNo.append(el('li', {}, el('span', { text: team.length ? 'Everyone has confirmed' : 'Nobody on the team list yet' })));
+      card.append(el('div', { class: 'who' }, el('div', {}, el('h4', { text: `Confirmed (${yes.length})` }), ulYes), el('div', {}, el('h4', { text: `Not yet (${no.length})` }), ulNo)));
+    }
+    if (S.admin) {
+      card.append(S.confirmDel === post.id
+        ? el('div', { class: 'confirmdel' }, el('span', { text: 'Delete this update for everyone?' }),
+            el('button', { class: 'btn danger', type: 'button', text: 'Delete', onclick: () => del(post) }),
+            el('button', { class: 'btn ghost', type: 'button', text: 'Cancel', onclick: () => { S.confirmDel = null; render(); } }))
+        : el('div', {}, el('button', { class: 'link', type: 'button', text: 'Delete update', onclick: () => { S.confirmDel = post.id; render(); } })));
+    }
+    feed.append(card);
+  });
+}
+start();
+</script>

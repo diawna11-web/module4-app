@@ -1,0 +1,637 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper Chase Ad</title>
+<style>
+  :root { --bg:#0E1626; --fg:#F4F6FA; --muted:#9AA5B8; --btn:#2B3D63; --btn-hover:#3A5185; --accent:#F5B700; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--fg);
+         font-family:"Segoe UI", system-ui, sans-serif; display:flex; flex-direction:column;
+         align-items:center; justify-content:center; padding:16px; }
+  .stage { width:100%; max-width:1100px; }
+  canvas { width:100%; height:auto; aspect-ratio:16/9; display:block; border-radius:10px; background:#fff; }
+  .controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:12px; }
+  button { font:inherit; font-weight:600; border:0; border-radius:8px; padding:10px 16px;
+           background:var(--btn); color:var(--fg); cursor:pointer; }
+  button:hover { background:var(--btn-hover); }
+  button:disabled { opacity:.5; cursor:default; }
+  input[type=range] { flex:1; min-width:160px; accent-color:var(--accent); }
+  .time { font-variant-numeric:tabular-nums; color:var(--muted); min-width:96px; text-align:right; }
+  .status { color:var(--muted); font-size:14px; margin-top:8px; min-height:20px; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <canvas id="cv" width="1280" height="720"></canvas>
+  <div class="controls">
+    <button id="play">▶ Play</button>
+    <button id="rec">⬇ Save as video</button>
+    <input id="scrub" type="range" min="0" max="30" step="0.01" value="27.5" aria-label="Scrub timeline">
+    <span class="time" id="time">27.5 / 30.0 s</span>
+  </div>
+  <div class="status" id="status">Press Play to watch with sound. "Save as video" plays it once and downloads the file.</div>
+</div>
+<script>
+// ---------- Setup ----------
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const W = 1280, H = 720, DUR = 30;
+const C = { navy:'#1B2A4A', red:'#E5484D', yellow:'#F5B700', green:'#2EA44F', paper:'#FFF8E7',
+            gray:'#8A94A6', line:'#DCE2EC', card:'#F4F6FA' };
+const FONT = '"Segoe UI", system-ui, sans-serif';
+
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const P = (t, s, d) => clamp((t - s) / d);
+const out = x => 1 - Math.pow(1 - x, 3);
+const inOut = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const back = x => { const c = 1.9; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const lerp = (a, b, x) => a + (b - a) * x;
+function rng(seed) {
+  return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+
+// ---------- Drawing helpers ----------
+function text(s, x, y, { size = 48, color = C.navy, weight = 800, align = 'center', alpha = 1, italic = false } = {}) {
+  ctx.save(); ctx.globalAlpha *= alpha;
+  ctx.font = `${italic ? 'italic ' : ''}${weight} ${size}px ${FONT}`;
+  ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = 'middle';
+  ctx.fillText(s, x, y); ctx.restore();
+}
+function rich(parts, x, y, size, weight = 800) {
+  ctx.save(); ctx.font = `${weight} ${size}px ${FONT}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  let cx = x - parts.reduce((a, p) => a + ctx.measureText(p[0]).width, 0) / 2;
+  for (const [s, c] of parts) { ctx.fillStyle = c; ctx.fillText(s, cx, y); cx += ctx.measureText(s).width; }
+  ctx.restore();
+}
+function popAt(x, y, p, fn) {
+  if (p <= 0) return;
+  const s = back(p);
+  ctx.save(); ctx.globalAlpha *= clamp(p * 3); ctx.translate(x, y); ctx.scale(s, s); fn(); ctx.restore();
+}
+function rr(x, y, w, h, r, fill, stroke, lw = 2) {
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+function circle(x, y, r, fill) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill(); }
+function check(x, y, s, color, lw, p = 1) {
+  // a checkmark centered at x,y; p draws it partway
+  const pts = [[-0.5, 0], [-0.15, 0.35], [0.5, -0.35]].map(([a, b]) => [x + a * s, y + b * s]);
+  const l1 = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]);
+  const l2 = Math.hypot(pts[2][0] - pts[1][0], pts[2][1] - pts[1][1]);
+  let d = p * (l1 + l2);
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(...pts[0]);
+  const a = Math.min(1, d / l1); ctx.lineTo(lerp(pts[0][0], pts[1][0], a), lerp(pts[0][1], pts[1][1], a));
+  if (d > l1) { const b = (d - l1) / l2; ctx.lineTo(lerp(pts[1][0], pts[2][0], b), lerp(pts[1][1], pts[2][1], b)); }
+  ctx.stroke(); ctx.restore();
+}
+function paper(x, y, rot, w = 110, h = 140, sticky = false) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
+  ctx.shadowColor = 'rgba(27,42,74,.18)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3;
+  if (sticky) { rr(-40, -40, 80, 80, 3, '#FFE27A'); ctx.restore(); return; }
+  rr(-w / 2, -h / 2, w, h, 4, '#fff');
+  ctx.shadowColor = 'transparent'; ctx.strokeStyle = '#D7DEEA'; ctx.lineWidth = Math.max(2, w / 36);
+  const n = 5, gap = (h - 40) / n;
+  for (let k = 0; k < n; k++) {
+    const ly = -h / 2 + 22 + k * gap;
+    ctx.beginPath(); ctx.moveTo(-w / 2 + w * .13, ly); ctx.lineTo(w / 2 - w * (k === n - 1 ? .4 : .13), ly); ctx.stroke();
+  }
+  ctx.restore();
+}
+function finger(x, y, pressed, alpha = 1) {
+  if (alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha *= alpha;
+  ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 4;
+  ctx.beginPath(); ctx.arc(x, y, pressed ? 21 : 26, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fill();
+  ctx.shadowColor = 'transparent'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(27,42,74,.35)'; ctx.stroke();
+  ctx.restore();
+}
+function ripple(x, y, p) {
+  if (p <= 0 || p >= 1) return;
+  ctx.save(); ctx.beginPath(); ctx.arc(x, y, lerp(12, 64, out(p)), 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(27,42,74,${.25 * (1 - p)})`; ctx.fill(); ctx.restore();
+}
+
+function pillText(s, x, y, size) {
+  ctx.save(); ctx.font = `800 ${size}px ${FONT}`; const w = ctx.measureText(s).width; ctx.restore();
+  rr(x - w / 2 - 32, y - size * .85, w + 64, size * 1.7, size * .85, 'rgba(255,255,255,.94)');
+  text(s, x, y, { size });
+}
+
+// ---------- The HR manager: curly bun, round glasses, mustard cardigan ----------
+const SKIN = '#B9784F', HAIR = '#2A1A12', CARDI = '#D9A21B', LIP = '#5A2A1A';
+function person(x, y, s = 1, { eyes = 'open', mouth = 'smile', look = 0 } = {}) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  rr(-125, 70, 250, 420, [80, 80, 0, 0], CARDI);
+  ctx.beginPath(); ctx.moveTo(-40, 70); ctx.lineTo(40, 70); ctx.lineTo(0, 160); ctx.closePath(); ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.fillStyle = SKIN; ctx.fillRect(-17, 40, 34, 34);
+  ctx.beginPath(); ctx.moveTo(-17, 70); ctx.lineTo(17, 70); ctx.lineTo(0, 100); ctx.closePath(); ctx.fill();
+  circle(0, -88, 32, HAIR);
+  for (let k = 0; k < 9; k++) { const a = Math.PI * (1.05 + k * .1125); circle(Math.cos(a) * 58, Math.sin(a) * 58 - 4, 21, HAIR); }
+  circle(-61, 8, 12, SKIN); circle(61, 8, 12, SKIN);
+  circle(0, 0, 60, SKIN);
+  for (let k = 0; k < 5; k++) circle(-36 + k * 18, -52, 15, HAIR);
+  ctx.save(); ctx.globalAlpha = .25; circle(-36, 26, 9, C.red); circle(36, 26, 9, C.red); ctx.restore();
+  ctx.lineCap = 'round'; ctx.strokeStyle = C.navy; ctx.lineWidth = 4;
+  [-22, 22].forEach(ex => {
+    if (eyes === 'wide') { circle(ex, 6, 11, '#fff'); circle(ex + look * 4, 6, 4.5, C.navy); }
+    else if (eyes === 'squint') { ctx.beginPath(); ctx.moveTo(ex - 8, 6); ctx.lineTo(ex + 8, 6); ctx.stroke(); }
+    else if (eyes === 'happy') { ctx.beginPath(); ctx.arc(ex, 10, 7, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke(); }
+    else circle(ex + look * 5, 6, 5, C.navy);
+    ctx.beginPath(); ctx.arc(ex, 5, 19, 0, Math.PI * 2); ctx.stroke();
+    const by = eyes === 'wide' ? -26 : -20, tilt = eyes === 'squint' ? (ex < 0 ? 4 : -4) : 0;
+    ctx.beginPath(); ctx.moveTo(ex - 10, by - tilt); ctx.lineTo(ex + 10, by + tilt); ctx.stroke();
+  });
+  ctx.beginPath(); ctx.moveTo(-3, 3); ctx.lineTo(3, 3); ctx.stroke();
+  ctx.strokeStyle = LIP;
+  if (mouth === 'smile') { ctx.beginPath(); ctx.arc(0, 26, 14, Math.PI * .15, Math.PI * .85); ctx.stroke(); }
+  else if (mouth === 'o') { ctx.beginPath(); ctx.ellipse(0, 36, 7, 9, 0, 0, Math.PI * 2); ctx.fillStyle = LIP; ctx.fill(); }
+  else { ctx.beginPath(); ctx.moveTo(-10, 36); ctx.lineTo(10, 36); ctx.stroke(); }
+  ctx.restore();
+}
+
+// ---------- Scene 1 (0–5 s): the hook ----------
+const PAPERS = (() => {
+  const r = rng(7), a = [];
+  for (let i = 0; i < 46; i++) {
+    const spread = Math.max(140, 900 - i * 17);
+    a.push({ start: .15 + i * .07, x: 640 + (r() - .5) * spread, y: 690 - i * 5.2 - r() * 14,
+             sx: (r() - .5) * 160, rot: (r() - .5) * .7, rot0: (r() - .5) * 3, sticky: i % 6 === 5 });
+  }
+  return a;
+})();
+function mug(x, y) {
+  ctx.save(); ctx.lineWidth = 5; ctx.strokeStyle = C.navy;
+  ctx.beginPath(); ctx.arc(x + 36, y + 36, 18, -Math.PI / 2, Math.PI / 2); ctx.stroke();
+  rr(x - 36, y, 72, 80, 12, '#fff', C.navy, 5);
+  text('#1 HR', x, y + 40, { size: 17 });
+  ctx.restore();
+}
+function scene1(t) {
+  const tt = Math.min(t, 4.2);
+  const jolt = t > 4.2 ? Math.sin((t - 4.2) * 70) * 12 * (1 - P(t, 4.2, .4)) : 0;
+  ctx.fillStyle = C.paper; ctx.fillRect(0, 0, W, H);
+  ctx.save(); ctx.translate(jolt, 0);
+  person(640, 372, 1, { eyes: t > 4.2 ? 'wide' : 'open', mouth: 'flat' });
+  PAPERS.forEach((p, i) => {
+    if (i === 24) mug(800, 470 + out(P(tt, 2.2, 1.6)) * 50);
+    const k = P(tt, p.start, .55); if (k <= 0) return;
+    paper(lerp(p.x + p.sx, p.x, out(k)), lerp(-120, p.y, k * k), lerp(p.rot0, p.rot, out(k)), 110, 140, p.sticky);
+  });
+  popAt(640, 72, P(t, .4, .5), () => text('Quick question.', 0, 0, { size: 56 }));
+  popAt(640, 168, P(t, 1.6, .5), () => {
+    rr(-470, -58, 940, 116, 58, 'rgba(255,255,255,.92)');
+    rich([['Who still owes you an ', C.navy], ['I-9', C.red], ['?', C.navy]], 0, 0, 72);
+  });
+  ctx.restore();
+}
+
+// ---------- Scene 2 (5–10 s): where the forms are hiding ----------
+function cabinet(u) {
+  rr(500, 70, 280, 440, 16, '#9AA8BE');
+  for (let i = 0; i < 3; i++) {
+    const open = i === 0 ? out(P(u, .5, .15)) : 0;
+    ctx.save(); ctx.translate(640, 135 + i * 140); ctx.scale(1 + open * .1, 1 + open * .1); ctx.translate(0, -open * 14);
+    rr(-125, -60, 250, 122, 10, '#B9C4D6', '#7F8DA6', 3);
+    rr(-40, -8, 80, 16, 8, '#5E6B82');
+    ctx.restore();
+  }
+  const r = rng(3);
+  for (let j = 0; j < 9; j++) {
+    const vx = (j - 4) * 110 + (r() - .5) * 60, vy = -380 - r() * 160, s = u - .55;
+    if (s <= 0) continue;
+    paper(640 + vx * s, 130 + vy * s + 520 * s * s, (j - 4) * s * 3, 70, 90);
+  }
+}
+function laptop(u) {
+  rr(400, 80, 480, 320, 18, C.navy);
+  rr(416, 96, 448, 288, 6, '#fff');
+  ctx.beginPath(); ctx.moveTo(370, 400); ctx.lineTo(910, 400); ctx.lineTo(960, 436); ctx.lineTo(320, 436);
+  ctx.closePath(); ctx.fillStyle = '#C5CEDD'; ctx.fill();
+  text('Inbox', 436, 124, { size: 22, align: 'left' });
+  const r = rng(11);
+  for (let i = 0; i < 6; i++) {
+    const y = 160 + i * 38;
+    circle(444, y, 6, '#2F80ED');
+    rr(462, y - 7, 90 + r() * 60, 14, 7, 'rgba(27,42,74,.8)');
+    rr(600, y - 6, 140 + r() * 90, 12, 6, '#D5DCE8');
+  }
+  popAt(876, 92, P(u, .2, .3), () => {
+    circle(0, 0, 40, C.red);
+    text(String(Math.round(lerp(12, 47, out(P(u, .25, .9))))), 0, 2, { size: 30, color: '#fff' });
+  });
+}
+const SHEET = (() => { const r = rng(21), a = [];
+  for (let i = 0; i < 6 * 8; i++) { const v = r(); a.push(v < .3 ? '✓' : v < .45 ? '?' : v < .55 ? '✗' : v < .7 ? '...' : ''); }
+  return a; })();
+function sheet(u) {
+  const s = 1 + .14 * inOut(P(u, 0, 1.6));
+  ctx.save(); ctx.translate(640, 300); ctx.scale(s, s); ctx.translate(-640, -300);
+  const x0 = 370, y0 = 130, cw = 60, ch = 44;
+  const head = ['Name', 'I-9 (1)', 'I-9 (2)', 'W-4', 'Bank', 'Policy', 'Health', 'Start', 'Notes'];
+  const names = ['Sam', 'Jordan', 'Alex', 'Priya', 'Lee', 'Mo'];
+  rr(x0, y0, cw * 9, ch * 7, 4, '#fff', '#AAB6C9', 2);
+  rr(x0, y0, cw * 9, ch, [4, 4, 0, 0], '#2E7D4F');
+  head.forEach((h, c) => text(h, x0 + cw * c + cw / 2, y0 + ch / 2, { size: 12, color: '#fff', weight: 700 }));
+  for (let rI = 0; rI < 6; rI++) {
+    const y = y0 + ch * (rI + 1);
+    text(names[rI], x0 + cw / 2, y + ch / 2, { size: 13, weight: 600 });
+    for (let c = 1; c < 9; c++) {
+      const v = SHEET[rI * 8 + c - 1];
+      text(v, x0 + cw * c + cw / 2, y + ch / 2, { size: 16, color: v === '✓' ? C.green : C.red, weight: 700 });
+    }
+  }
+  ctx.strokeStyle = '#D5DCE8'; ctx.lineWidth = 1;
+  for (let c = 1; c < 9; c++) { ctx.beginPath(); ctx.moveTo(x0 + cw * c, y0 + ch); ctx.lineTo(x0 + cw * c, y0 + ch * 7); ctx.stroke(); }
+  for (let rI = 2; rI < 7; rI++) { ctx.beginPath(); ctx.moveTo(x0, y0 + ch * rI); ctx.lineTo(x0 + cw * 9, y0 + ch * rI); ctx.stroke(); }
+  ctx.restore();
+  popAt(640, 78, P(u, .4, .4), () => {
+    rr(-170, -22, 340, 44, 22, C.red);
+    text('Last updated: 9 days ago', 0, 1, { size: 20, color: '#fff', weight: 700 });
+  });
+}
+function scene2(t) {
+  const D = 5 / 3, k = Math.min(2, Math.floor(t / D)), u = t - k * D;
+  ctx.fillStyle = ['#E8F0FF', '#FFF0E6', '#E7F6EC'][k]; ctx.fillRect(0, 0, W, H);
+  ctx.save(); ctx.translate((1 - out(P(u, 0, .3))) * W, 0);
+  const who = [[300, 300, 'wide', 'o', 1], [230, 300, 'squint', 'flat', 1], [1080, 300, 'wide', 'flat', -1]][k];
+  person(who[0], who[1], 1.05, { eyes: who[2], mouth: who[3], look: who[4] });
+  [cabinet, laptop, sheet][k](u);
+  ctx.restore();
+  popAt(640, 640, P(u, .15, .4), () =>
+    pillText(['The filing cabinet?', 'Your email?', 'The spreadsheet nobody updated?'][k], 0, 0, 52));
+}
+
+// ---------- Scene 3 (10–15 s): the missed deadline ----------
+function scene3(t) {
+  if (t >= 2.2) {
+    // cut to her, slowly turning to stare at the camera
+    ctx.fillStyle = C.paper; ctx.fillRect(0, 0, W, H);
+    person(640, 330, 2.2, { eyes: 'wide', mouth: 'flat', look: lerp(-1, 0, out(P(t, 2.2, .45))) });
+  } else calendar(t);
+  if (t > 2.8) {
+    ctx.fillStyle = `rgba(14,22,38,${.85 * P(t, 2.8, .12)})`; ctx.fillRect(0, 0, W, H);
+    const p = P(t, 2.8, .22), shake = Math.sin((t - 2.8) * 80) * 14 * (1 - P(t, 2.95, .45));
+    ctx.save(); ctx.globalAlpha = p; ctx.translate(640 + shake, 320); const s = lerp(1.8, 1, out(p)); ctx.scale(s, s);
+    text('Late I-9 =', 0, -70, { size: 60, color: '#fff' });
+    text('up to $2,861 fine', 0, 40, { size: 100, color: '#FF5A5F', weight: 900 });
+    ctx.restore();
+    text('...yeah.', 640, 560, { size: 38, color: '#C9D2E2', italic: true, weight: 600, alpha: P(t, 3.9, .3) });
+  }
+}
+function calendar(t) {
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  const z = 1 + .08 * inOut(P(t, 0, 2.2));
+  ctx.save(); ctx.translate(640, 280); ctx.scale(z, z); ctx.translate(-640, -280);
+  ctx.save(); ctx.shadowColor = 'rgba(27,42,74,.15)'; ctx.shadowBlur = 30; ctx.shadowOffsetY = 10;
+  rr(200, 100, 880, 360, 24, '#fff'); ctx.restore();
+  rr(200, 100, 880, 76, [24, 24, 0, 0], C.navy);
+  text('NOVEMBER 2026', 640, 139, { size: 30, color: '#fff' });
+  const days = ['MON', 'TUE', 'WED', 'THU', 'FRI'];
+  days.forEach((d, i) => {
+    const cx = 288 + i * 176;
+    if (i === 1 && t > 1.6) rr(cx - 80, 190, 160, 256, 16, `rgba(245,183,0,${.28 * P(t, 1.6, .3)})`);
+    text(d, cx, 215, { size: 22, color: C.gray, weight: 700 });
+    text(String(16 + i), cx, 300, { size: 76 });
+  });
+  const a = out(P(t, .3, .6));
+  if (a > 0) {
+    ctx.save(); ctx.strokeStyle = C.red; ctx.lineWidth = 8; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.ellipse(288, 300, 68, 60, -.1, -Math.PI / 2, -Math.PI / 2 + a * Math.PI * 2.1); ctx.stroke();
+    ctx.restore();
+  }
+  popAt(288, 400, P(t, .8, .4), () => text('I-9 DUE!', 0, 0, { size: 28, color: C.red }));
+  popAt(464, 400, P(t, 1.7, .4), () => { rr(-62, -20, 124, 40, 20, C.yellow); text('TODAY', 0, 1, { size: 20 }); });
+  ctx.restore();
+}
+
+// ---------- Scenes 4–5 (15–25 s): the app ----------
+const PX = 820, PY = 50, PW = 330, PH = 620, SX = PX + 12, SW = PW - 24, SH = PH - 24;
+const ROWS = [
+  { n: 'Sam Rivera', s: 'I-9 part 2 due today', c: C.red },
+  { n: 'Jordan Kim', s: 'W-4 due Thu', c: C.yellow },
+  { n: 'Alex Torres', s: 'Health insurance due Fri', c: C.yellow },
+  { n: 'Priya Mehta', s: 'All done ✓', c: C.green }];
+const FORMS = [['I-9 part 1', true], ['I-9 part 2', false], ['W-4 tax form', true], ['Direct deposit', true], ['Policy sign-off', true]];
+
+function bgDark() {
+  const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#1B2A4A'); g.addColorStop(1, '#2A3F6B');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255,255,255,.04)';
+  [[120, 620, 180], [1180, 110, 140], [700, 60, 60]].forEach(([x, y, r]) => { ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); });
+}
+function phone(y, screen) {
+  // her hand and mustard sleeve hold the phone from below
+  ctx.save(); ctx.translate(PX + 30, y + PH - 30); ctx.rotate(.45); rr(-60, 0, 120, 420, 44, CARDI); ctx.restore();
+  ctx.beginPath(); ctx.ellipse(PX + 26, y + PH - 70, 40, 56, .3, 0, Math.PI * 2); ctx.fillStyle = SKIN; ctx.fill();
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.4)'; ctx.shadowBlur = 40; ctx.shadowOffsetY = 16;
+  rr(PX, y, PW, PH, 48, '#0F1A30'); ctx.restore();
+  ctx.save(); ctx.beginPath(); ctx.roundRect(SX, y + 12, SW, SH, 38); ctx.clip();
+  ctx.fillStyle = '#fff'; ctx.fillRect(SX, y + 12, SW, SH);
+  screen(SX, y + 12);
+  ctx.restore();
+  rr(PX + PW / 2 - 50, y + 22, 100, 26, 13, '#0F1A30');
+  ctx.beginPath(); ctx.ellipse(PX + 4, y + PH - 150, 15, 36, .15, 0, Math.PI * 2); ctx.fillStyle = SKIN; ctx.fill();
+}
+function homeScreen(x, y, t) {
+  text('9:41', x + 30, y + 26, { size: 15, weight: 700, align: 'left' });
+  text("Who's missing what", x + 22, y + 82, { size: 25, align: 'left' });
+  text('4 new hires · 1 due today', x + 22, y + 112, { size: 15, color: C.gray, weight: 600, align: 'left' });
+  ROWS.forEach((r, i) => {
+    const p = out(P(t, 1 + i * .15, .4)); if (p <= 0) return;
+    const ry = y + 140 + i * 96, off = (1 - p) * 60;
+    ctx.save(); ctx.globalAlpha = p;
+    rr(x + 16 + off, ry, SW - 32, 84, 16, i === 0 && t > 3.6 ? '#FDECEC' : C.card);
+    circle(x + 44 + off, ry + 42, 10, r.c);
+    text(r.n, x + 66 + off, ry + 30, { size: 19, align: 'left' });
+    text(r.s, x + 66 + off, ry + 56, { size: 15, color: r.c === C.red ? C.red : C.gray, weight: 600, align: 'left' });
+    text('›', x + SW - 36 + off, ry + 40, { size: 30, color: C.gray, weight: 400 });
+    ctx.restore();
+  });
+  circle(x + SW - 50, y + SH - 52, 30, C.navy);
+  text('+', x + SW - 50, y + SH - 55, { size: 38, color: '#fff', weight: 400 });
+}
+function checkScreen(x, y, u) {
+  text('9:41', x + 30, y + 26, { size: 15, weight: 700, align: 'left' });
+  text('‹ Back', x + 20, y + 62, { size: 16, color: C.gray, weight: 600, align: 'left' });
+  const done = u >= 3.2;
+  circle(x + 32, y + 104, 10, done ? C.green : C.red);
+  if (u > 3.2 && u < 3.9) {
+    const p = P(u, 3.2, .7);
+    ctx.save(); ctx.strokeStyle = C.yellow; ctx.lineWidth = 3; ctx.globalAlpha = 1 - p; ctx.lineCap = 'round';
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4, r1 = 14 + p * 10, r2 = 20 + p * 22;
+      ctx.beginPath(); ctx.moveTo(x + 32 + Math.cos(a) * r1, y + 104 + Math.sin(a) * r1);
+      ctx.lineTo(x + 32 + Math.cos(a) * r2, y + 104 + Math.sin(a) * r2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  text('Sam Rivera', x + 52, y + 104, { size: 26, align: 'left' });
+  text('Started Mon, Nov 16', x + 22, y + 138, { size: 15, color: C.gray, weight: 600, align: 'left' });
+  popAt(x + 78, y + 172, P(u, 3.3, .4), () => { rr(-56, -15, 112, 30, 15, '#E3F5E8'); text('All done ✓', 0, 1, { size: 15, color: C.green, weight: 700 }); });
+  FORMS.forEach(([name, isDone], i) => {
+    const ry = y + 206 + i * 58, cp = isDone ? 1 : P(u, 2.6, .25);
+    rr(x + 22, ry, 28, 28, 7, cp > 0 ? C.green : '#fff', cp > 0 ? null : '#B8C2D3', 2.5);
+    if (cp > 0) check(x + 36, ry + 14, 14, '#fff', 3.5, cp);
+    text(name, x + 62, ry + 15, { size: 18, weight: 600, align: 'left' });
+    const late = !isDone && cp < 1;
+    text(late ? 'Due today' : 'Turned in', x + SW - 20, ry + 15,
+         { size: 14, color: late ? C.red : C.green, weight: 700, align: 'right' });
+    ctx.fillStyle = C.line; ctx.fillRect(x + 22, ry + 42, SW - 44, 1);
+  });
+  const press = u > .75 && u < .95 ? .96 : 1;
+  ctx.save(); ctx.translate(x + SW / 2, y + SH - 56); ctx.scale(press, press);
+  rr(-(SW - 44) / 2, -29, SW - 44, 58, 29, C.navy);
+  text('Remind Sam', 0, 1, { size: 20, color: '#fff' });
+  ctx.restore();
+}
+function leftLines(lines, t) {
+  lines.forEach(([s, at, color, size, y]) => {
+    const p = P(t, at, .45); if (p <= 0) return;
+    text(s, 100, y + (1 - out(p)) * 30, { size, color, alpha: p, align: 'left' });
+  });
+}
+function scene4(t) {
+  bgDark();
+  leftLines([['Paper Chase shows', .8, '#fff', 54, 270], ["who's missing what,", 1.1, '#fff', 54, 340],
+             ['in one look.', 1.4, C.yellow, 54, 410]], t);
+  const y = lerp(H + 40, PY, out(P(t, 0, .8)));
+  phone(y, (x, sy) => {
+    const off = -inOut(P(t, 4.4, .5)) * SW;
+    homeScreen(x + off, sy, t);
+    if (off < 0) checkScreen(x + off + SW, sy, 0);
+  });
+  const tx = SX + 150, ty = PY + 12 + 140 + 42, m = out(P(t, 3, .5));
+  ripple(tx, ty, P(t, 3.6, .5));
+  finger(lerp(SX + SW + 90, tx, m), lerp(PY + PH + 60, ty, m), t > 3.55 && t < 3.75, P(t, 3, .2) * (1 - P(t, 4.2, .2)));
+}
+function scene5(u) {
+  bgDark();
+  leftLines([['Tap to remind.', .3, '#fff', 60, 270], ['Check it off.', 2.2, '#fff', 60, 350],
+             ['Done.', 3.6, '#5DD37F', 76, 440]], u);
+  phone(PY, (x, y) => checkScreen(x, y, u));
+  const btn = [SX + SW / 2, PY + 12 + SH - 56], box = [SX + 36, PY + 12 + 206 + 58 + 14], off = [SX + SW + 90, PY + PH + 60];
+  let fx, fy;
+  if (u < 1.9) { const m = out(P(u, .2, .5)); fx = lerp(off[0], btn[0], m); fy = lerp(off[1], btn[1], m); }
+  else if (u < 3.3) { const m = inOut(P(u, 1.9, .55)); fx = lerp(btn[0], box[0], m); fy = lerp(btn[1], box[1], m); }
+  else { const m = inOut(P(u, 3.3, .4)); fx = lerp(box[0], off[0], m); fy = lerp(box[1], off[1], m); }
+  ripple(...btn, P(u, .8, .5)); ripple(...box, P(u, 2.6, .5));
+  // the reminder text flies off
+  const p1 = P(u, .9, .35), f = inOut(P(u, 1.4, .55));
+  if (p1 > 0 && f < 1) {
+    ctx.save(); ctx.translate(SX + SW / 2 + f * 260, PY + SH - 200 - f * 640); ctx.rotate(f * .35);
+    const s = back(p1) * (1 - f * .4); ctx.scale(s, s); ctx.globalAlpha = clamp(p1 * 3);
+    ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 6;
+    rr(-140, -52, 280, 104, 22, '#2F80ED');
+    ctx.beginPath(); ctx.moveTo(90, 50); ctx.lineTo(120, 70); ctx.lineTo(110, 46); ctx.fill();
+    ctx.shadowColor = 'transparent';
+    text('Hi Sam! You still need to turn in:', 0, -16, { size: 15, color: '#fff', weight: 600 });
+    text('I-9 part 2 (due today).', 0, 14, { size: 17, color: '#fff' });
+    ctx.restore();
+  }
+  finger(fx, fy, (u > .75 && u < .95) || (u > 2.55 && u < 2.75), P(u, .2, .2) * (1 - P(u, 3.5, .2)));
+}
+
+// ---------- Scene 6 (25–30 s): the closing line ----------
+function logoIcon() {
+  rr(-75, -75, 150, 150, 34, C.navy);
+  ctx.save(); ctx.rotate(-.12); rr(-38, -50, 76, 100, 8, '#fff');
+  ctx.strokeStyle = '#C9D2E2'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+  [-24, -6, 12].forEach(ly => { ctx.beginPath(); ctx.moveTo(-22, ly); ctx.lineTo(22, ly); ctx.stroke(); });
+  ctx.restore();
+  circle(42, 42, 32, '#fff'); circle(42, 42, 27, C.green); check(42, 43, 26, '#fff', 6);
+}
+function cleanOffice(t) {
+  ctx.fillStyle = '#EAF4FF'; ctx.fillRect(0, 0, W, H);
+  rr(150, 80, 280, 210, 14, '#CFE6FF', '#fff', 12);
+  ctx.fillStyle = '#fff'; ctx.fillRect(284, 80, 12, 210); ctx.fillRect(150, 179, 280, 12);
+  rr(1010, 330, 70, 80, 10, '#C9714A'); circle(1030, 300, 34, C.green); circle(1066, 290, 28, '#3BBF63'); circle(1046, 262, 26, C.green);
+  ctx.save(); ctx.translate(640, 560); ctx.rotate(-.06 * out(P(t, 0, .8))); ctx.translate(-640, -560);
+  person(640, 300, 1.15, { eyes: 'happy', mouth: 'smile' });
+  const my = lerp(500, 330, inOut(P(t, .2, .7)));
+  mug(755, my);
+  ctx.beginPath(); ctx.ellipse(745, my + 58, 26, 20, 0, 0, Math.PI * 2); ctx.fillStyle = SKIN; ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = '#C08A5B'; ctx.fillRect(0, 540, W, 180);
+  ctx.fillStyle = '#A8744A'; ctx.fillRect(0, 540, W, 16);
+  [[300, 610], [880, 640], [1100, 600]].forEach(([x, y], i) => {
+    const p = .5 + .5 * Math.sin(t * 6 + i * 2);
+    ctx.save(); ctx.translate(x, y); ctx.scale(p, p); ctx.fillStyle = '#fff';
+    ctx.beginPath(); for (let k = 0; k < 8; k++) { const r = k % 2 ? 6 : 20, a = k * Math.PI / 4; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+    ctx.fill(); ctx.restore();
+  });
+}
+function scene6(t) {
+  if (t < 2.5) cleanOffice(t);
+  if (t > 2.2) logo(t - 2.3, P(t, 2.2, .3));
+}
+function logo(t, fade) {
+  ctx.save(); ctx.globalAlpha = fade;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+  t += .15;
+  popAt(640, 220, P(t, .15, .5), logoIcon);
+  popAt(640, 365, P(t, .45, .5), () => text('Paper Chase', 0, 0, { size: 88, weight: 900 }));
+  text('Stop chasing paper.', 640, 440 + (1 - out(P(t, 1, .5))) * 20, { size: 40, color: '#4A5878', weight: 600, alpha: P(t, 1, .5) });
+  const pulse = t > 2.4 ? 1 + .03 * Math.sin((t - 2.4) * 5) : 1;
+  popAt(640, 550, P(t, 1.6, .5) * pulse, () => { rr(-150, -36, 300, 72, 36, C.navy); text('Try the demo', 0, 1, { size: 30, color: '#fff' }); });
+  [C.red, C.yellow, C.green].forEach((c, i) => popAt(600 + i * 40, 640, P(t, 2 + i * .1, .4), () => circle(0, 0, 10, c)));
+}
+
+function draw(t) {
+  ctx.save();
+  if (t < 5) scene1(t); else if (t < 10) scene2(t - 5); else if (t < 15) scene3(t - 10);
+  else if (t < 20) scene4(t - 15); else if (t < 25) scene5(t - 20); else scene6(t - 25);
+  ctx.restore();
+}
+
+// ---------- Sound (all synthesized) ----------
+let ac = null, master = null, NB = null, recDest = null;
+function initAudio() {
+  ac = new AudioContext();
+  const comp = ac.createDynamicsCompressor();
+  master = ac.createGain(); master.gain.value = .8; master.connect(comp); comp.connect(ac.destination);
+  recDest = ac.createMediaStreamDestination(); comp.connect(recDest);
+  NB = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+  const d = NB.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+function noise(t, dur, { type = 'bandpass', f0 = 1000, f1 = f0, q = 1, gain = .3, attack = .005 } = {}) {
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  s.buffer = NB; s.loop = true; f.type = type; f.Q.value = q;
+  f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + attack);
+  g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  s.connect(f); f.connect(g); g.connect(master); s.start(t, Math.random()); s.stop(t + dur + .05);
+}
+function tone(t, dur, { type = 'sine', f0 = 440, f1 = f0, gain = .2, attack = .005, lp = 0 } = {}) {
+  const o = ac.createOscillator(), g = ac.createGain(); let node = o;
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  if (lp) { const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; o.connect(f); node = f; }
+  g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + attack);
+  g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  node.connect(g); g.connect(master); o.start(t); o.stop(t + dur + .05);
+}
+const mf = m => 440 * Math.pow(2, (m - 69) / 12);
+const CHORDS = [[67, 60, 64, 72], [67, 62, 67, 71], [69, 60, 64, 69], [69, 60, 65, 69]]; // ukulele C, G, Am, F
+const ROOTS = [48, 43, 45, 41];
+function pluck(t, m, gain, dec) {
+  const o = ac.createOscillator(), o2 = ac.createOscillator(), mix = ac.createGain(), f = ac.createBiquadFilter(), g = ac.createGain();
+  o.type = 'triangle'; o2.type = 'sawtooth'; o.frequency.value = o2.frequency.value = mf(m);
+  mix.gain.value = .25; o2.connect(mix); mix.connect(f); o.connect(f);
+  f.type = 'lowpass'; f.frequency.setValueAtTime(3200, t); f.frequency.exponentialRampToValueAtTime(700, t + dec);
+  g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + .004); g.gain.exponentialRampToValueAtTime(.0001, t + dec);
+  f.connect(g); g.connect(master); o.start(t); o2.start(t); o.stop(t + dec + .05); o2.stop(t + dec + .05);
+}
+function strum(t, ci, up, gain, dec) {
+  (up ? [...CHORDS[ci]].reverse() : CHORDS[ci]).forEach((m, j) => pluck(t + j * .012, m, gain * (up ? .7 : 1), dec));
+}
+function clap(t) {
+  [0, .011, .022].forEach(d => noise(t + d, .03, { f0: 1200, q: .8, gain: .16 }));
+  noise(t + .03, .14, { f0: 1100, q: .8, gain: .12 });
+}
+function scheduleAudio(T) {
+  const n = (t, d, o) => noise(T + t, d, o), tn = (t, d, o) => tone(T + t, d, o);
+  // office hum that cuts out on the record scratch
+  { const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+    s.buffer = NB; s.loop = true; f.type = 'lowpass'; f.frequency.value = 350;
+    g.gain.setValueAtTime(.0001, T); g.gain.exponentialRampToValueAtTime(.06, T + .4);
+    g.gain.setValueAtTime(.06, T + 4.19); g.gain.linearRampToValueAtTime(0, T + 4.21);
+    s.connect(f); f.connect(g); g.connect(master); s.start(T); s.stop(T + 4.3); }
+  PAPERS.forEach(p => n(p.start + .55, .09, { f0: 2500 + Math.random() * 1500, q: .9, gain: .07 }));
+  n(4.2, .16, { f0: 2600, f1: 500, q: 5, gain: .7 }); n(4.36, .12, { f0: 500, f1: 2200, q: 5, gain: .5 });
+  tn(4.2, .3, { type: 'sawtooth', f0: 320, f1: 70, gain: .08, lp: 1500 });
+  [5, 5 + 5 / 3, 5 + 10 / 3].forEach(t => n(t, .32, { f0: 400, f1: 3500, q: 1.5, gain: .35, attack: .12 }));
+  tn(5.6, .5, { f0: 150, f1: 620, gain: .3 }); tn(5.62, .45, { type: 'triangle', f0: 220, f1: 700, gain: .12 });
+  tn(12.8, .7, { f0: 90, f1: 40, gain: .6, attack: .01 });
+  [12.8, 13.02, 13.24].forEach(t => { tn(t, .2, { type: 'sawtooth', f0: 1480, f1: 1350, gain: .09, lp: 5000 });
+                                       tn(t, .2, { type: 'sawtooth', f0: 1568, f1: 1430, gain: .07, lp: 5000 }); });
+  n(15, .5, { f0: 300, f1: 2000, q: 1, gain: .2, attack: .2 });
+  n(19.4, .4, { f0: 600, f1: 2500, q: 1, gain: .12, attack: .15 });
+  [18.6, 20.8, 22.6].forEach(t => { n(t, .03, { type: 'highpass', f0: 3000, gain: .2 }); tn(t, .06, { f0: 1100, f1: 700, gain: .08 }); });
+  n(21.4, .55, { f0: 500, f1: 4500, q: 1.2, gain: .4, attack: .25 });
+  tn(23.2, 1.2, { f0: 1318.5, gain: .25 }); tn(23.2, 1, { f0: 1975.5, gain: .12 }); tn(23.2, .6, { f0: 2637, gain: .05 });
+  n(25.9, .35, { f0: 700, f1: 1500, q: 2, gain: .15, attack: .12 });
+  tn(26.4, .7, { type: 'sawtooth', f0: 210, f1: 160, gain: .05, attack: .08, lp: 1100 });
+  n(27.3, .35, { f0: 800, f1: 3000, q: 1, gain: .15, attack: .1 });
+  [2093, 2637, 3136, 4186].forEach((f, i) => tn(27.45 + i * .06, .4, { f0: f, gain: .05 }));
+  // ukulele + claps, 120 bpm, C G Am F
+  for (let bar = 0; bar < 7; bar++) {
+    const bt = 15 + bar * 2, ci = bar % 4;
+    [[0, 0], [2, 0], [3, 1], [5, 1], [6, 0], [7, 1]].forEach(([e, up]) => strum(T + bt + e * .25, ci, up, .07, .4));
+    [1, 3].forEach(b => clap(T + bt + b * .5));
+    [0, 2].forEach(b => tone(T + bt + b * .5, .45, { f0: mf(ROOTS[ci]), gain: .16, attack: .01 }));
+  }
+  strum(T + 29, 0, false, .1, 1.4); tone(T + 29, 1.2, { f0: mf(48), gain: .18, attack: .01 });
+}
+
+// ---------- Playback and export ----------
+const playBtn = document.getElementById('play'), recBtn = document.getElementById('rec');
+const scrub = document.getElementById('scrub'), timeEl = document.getElementById('time'), statusEl = document.getElementById('status');
+let playing = false;
+function showTime(t) { scrub.value = t; timeEl.textContent = `${t.toFixed(1)} / ${DUR.toFixed(1)} s`; }
+
+function stopPlayback() { playing = false; if (ac) { ac.close(); ac = null; } playBtn.textContent = '▶ Play'; recBtn.disabled = false; }
+function play(onStarted) {
+  return new Promise(async resolve => {
+    initAudio(); await ac.resume();
+    const T = ac.currentTime + .3; scheduleAudio(T); playing = true;
+    playBtn.textContent = '■ Stop'; recBtn.disabled = true;
+    if (onStarted) onStarted();
+    const tick = () => {
+      if (!playing) return resolve(false);
+      const t = Math.max(0, ac.currentTime - T);
+      draw(Math.min(t, DUR)); showTime(Math.min(t, DUR));
+      if (t >= DUR + .3) { stopPlayback(); return resolve(true); }
+      requestAnimationFrame(tick);
+    };
+    tick();
+  });
+}
+function pickType() {
+  return ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm']
+    .find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+}
+async function record() {
+  const type = pickType(); if (!type) throw new Error('This browser cannot record video.');
+  const chunks = []; let mr;
+  const done = await play(() => {
+    const stream = cv.captureStream(30);
+    stream.addTrack(recDest.stream.getAudioTracks()[0]);
+    mr = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 6e6 });
+    mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+    mr.start(500);
+  });
+  await new Promise(r => { mr.onstop = r; mr.stop(); });
+  if (!done) return null;
+  return new Blob(chunks, { type: type.split(';')[0] });
+}
+playBtn.onclick = () => { if (playing) stopPlayback(); else play(); };
+recBtn.onclick = async () => {
+  statusEl.textContent = 'Recording… keep this tab open and visible for 30 seconds.';
+  try {
+    const blob = await record();
+    if (!blob) { statusEl.textContent = 'Recording stopped.'; return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = 'paper-chase-ad.' + (blob.type.includes('mp4') ? 'mp4' : 'webm'); a.click();
+    statusEl.textContent = `Saved ${a.download}.`;
+  } catch (e) { statusEl.textContent = e.message; }
+};
+scrub.oninput = () => { if (!playing) { const t = +scrub.value; draw(t); showTime(t); } };
+
+// hooks for automated export
+window.__drawAt = t => draw(t);
+window.__recordBase64 = async () => {
+  const blob = await record();
+  const buf = new Uint8Array(await blob.arrayBuffer()); let s = '';
+  for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return { type: blob.type, data: btoa(s) };
+};
+
+draw(27.5); showTime(27.5);
+</script>
+</body>
+</html>

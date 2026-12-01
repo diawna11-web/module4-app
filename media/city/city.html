@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper Chase City</title>
+<style>
+  @font-face { font-family: 'Inter'; src: url('fonts/inter-latin.woff2') format('woff2'); font-weight: 100 900; font-display: block; }
+  html, body { margin: 0; height: 100%; background: #0B0B0B; }
+  body { display: grid; place-items: center; }
+  canvas { width: min(100vw, 100vh); height: min(100vw, 100vh); display: block; cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="cv" width="1080" height="1080" title="Click to play or pause"></canvas>
+<audio id="mix" src="audio/mix.m4a" preload="auto"></audio>
+<script>
+// Paper Chase — "Day One": 30 s, 1080x1080. Sam crosses the city to his first day; Paper Chase
+// gets his last form in. One camera, parallax city. Every frame is drawn by seek(t).
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const S = 1080, DUR = 30, BEAT = 60 / 72, GROUND = 700, FH = 200;   // 72 bpm; floor height 200
+
+// ---------- Brand ----------
+const APP = 'Paper Chase';
+const OFF = '#FAF6EF', CORAL = '#F2665C', CORAL_D = '#C94A42', CORAL_T = '#FCDCD7',
+      TEAL = '#1E7F7A', INK = '#14403D', TEAL_T = '#D6EAE7', TEAL_M = '#A9D2CD', LINE = '#E6DED1', PAPER = '#FFFFFF';
+const SKIN = '#B9784F', SKIN2 = '#8A5A3B', HAIR = '#2A1A12';
+const F = 'Inter, sans-serif';
+
+// ---------- Math ----------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, x) => a + (b - a) * x;
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const o3 = x => 1 - Math.pow(1 - x, 3), o5 = x => 1 - Math.pow(1 - x, 5), i3 = x => x * x * x;
+const io3 = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+function rng(seed) {
+  return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+
+// ---------- Drawing helpers ----------
+function rr(x, y, w, h, r, fill, stroke, lw = 2) {
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+function dot(x, y, r, fill) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill(); }
+const font = (size, w) => `${w} ${size}px ${F}`;
+function width(parts, size, w) { ctx.font = font(size, w); return parts.reduce((a, p) => a + ctx.measureText(p[0]).width, 0); }
+function fit(parts, size, w, maxW) { const m = width(parts, size, w); return m > maxW ? size * maxW / m : size; }
+function rich(parts, x, y, size, w = 800, align = 'center') {
+  ctx.font = font(size, w); ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+  let cx = align === 'center' ? x - width(parts, size, w) / 2 : align === 'right' ? x - width(parts, size, w) : x;
+  for (const [s, c] of parts) { ctx.fillStyle = c; ctx.fillText(s, cx, y); cx += ctx.measureText(s).width; }
+}
+function txt(s, x, y, size, color = INK, w = 800, align = 'left') { rich([[s, color]], x, y, size, w, align); }
+// A line of type that rises into a mask on tIn and out of it on tOut. No fades.
+function line(parts, y, size, tIn, tOut, t, { w = 800, x = 540, align = 'center', maxW = 960 } = {}) {
+  if (t < tIn || t > tOut + .3) return;
+  if (typeof parts === 'string') parts = [[parts, INK]];
+  size = fit(parts, size, w, maxW);
+  const h = size * 1.3, pIn = o5(seg(t, tIn, tIn + .4)), pOut = io3(seg(t, tOut, tOut + .3));
+  ctx.save(); ctx.beginPath(); ctx.rect(0, y - size, S, h); ctx.clip();
+  rich(parts, x, y + (1 - pIn) * h - pOut * h, size, w, align);
+  ctx.restore();
+}
+// type on a pill, for lines that sit over the busy city
+function caption(s, tIn, tOut, t, color = INK) {
+  if (t < tIn || t > tOut + .3) return;
+  const size = 60, w = width([[s, color]], size, 800) + 64, pIn = o5(seg(t, tIn, tIn + .35)), pOut = io3(seg(t, tOut, tOut + .3));
+  const y = 96 - pOut * 200, ww = lerp(60, w, pIn);
+  ctx.save(); rr(540 - ww / 2, y, ww, 100, 50, OFF); ctx.clip();
+  txt(s, 540, y + 71, size, color, 800, 'center'); ctx.restore();
+}
+function check(x, y, s, color, lw, p = 1) {
+  const pts = [[-.5, 0], [-.15, .35], [.5, -.35]].map(([a, b]) => [x + a * s, y + b * s]);
+  const l1 = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]), l2 = Math.hypot(pts[2][0] - pts[1][0], pts[2][1] - pts[1][1]);
+  const d = p * (l1 + l2), a = Math.min(1, d / l1);
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(...pts[0]); ctx.lineTo(lerp(pts[0][0], pts[1][0], a), lerp(pts[0][1], pts[1][1], a));
+  if (d > l1) { const b = (d - l1) / l2; ctx.lineTo(lerp(pts[1][0], pts[2][0], b), lerp(pts[1][1], pts[2][1], b)); }
+  ctx.stroke(); ctx.restore();
+}
+
+// ---------- People ----------
+// The HR manager: curly bun, round glasses, coral cardigan (from the main ad)
+function manager(x, y, s, smile) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  rr(-128, 72, 256, 300, [84, 84, 0, 0], CORAL);
+  ctx.beginPath(); ctx.moveTo(-40, 72); ctx.lineTo(40, 72); ctx.lineTo(0, 168); ctx.closePath(); ctx.fillStyle = PAPER; ctx.fill();
+  ctx.fillStyle = SKIN; ctx.fillRect(-17, 40, 34, 36);
+  dot(0, -90, 33, HAIR);
+  for (let k = 0; k < 9; k++) { const a = Math.PI * (1.05 + k * .1125); dot(Math.cos(a) * 58, Math.sin(a) * 58 - 4, 21, HAIR); }
+  dot(-61, 8, 12, SKIN); dot(61, 8, 12, SKIN); dot(0, 0, 60, SKIN);
+  for (let k = 0; k < 5; k++) dot(-36 + k * 18, -52, 15, HAIR);
+  ctx.lineCap = 'round'; ctx.strokeStyle = INK; ctx.lineWidth = 5;
+  [-22, 22].forEach(ex => {
+    if (smile) { ctx.beginPath(); ctx.arc(ex, 11, 7, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke(); } else dot(ex - 3, 6, 5, INK);
+    ctx.beginPath(); ctx.arc(ex, 5, 19, 0, Math.PI * 2); ctx.stroke();
+  });
+  ctx.beginPath(); if (smile) ctx.arc(0, 26, 14, Math.PI * .15, Math.PI * .85); else { ctx.moveTo(-10, 36); ctx.lineTo(10, 36); } ctx.stroke();
+  ctx.restore();
+}
+// Sam, the new hire: teal hoodie, coral backpack. Feet at (x, y), facing right. walk = stride phase or null.
+function sam(x, y, s, { walk = null, phone = false, card = false } = {}) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  const sw = walk == null ? 0 : Math.sin(walk), bob = walk == null ? 0 : Math.abs(Math.cos(walk)) * 4;
+  ctx.translate(0, -bob);
+  [[-1, INK], [1, '#1B5552']].forEach(([k, c]) => {
+    ctx.save(); ctx.translate(0, -72); ctx.rotate(k * sw * .45); rr(-9, 0, 18, 72, 9, c); rr(-9, 62, 30, 12, 6, INK); ctx.restore();
+  });
+  rr(-48, -150, 26, 66, 9, CORAL);
+  rr(-32, -158, 64, 92, 26, TEAL);
+  ctx.save(); ctx.translate(4, -146);
+  if (phone || card) { ctx.rotate(-1.15); rr(-8, 0, 16, 60, 8, TEAL); ctx.restore(); dot(48, -170, 9, SKIN2);
+    if (phone) rr(42, -196, 18, 30, 4, INK); else rr(40, -186, 34, 22, 4, CORAL, INK, 2); }
+  else { ctx.rotate(-sw * .5); rr(-8, 0, 16, 62, 8, '#1B6E69'); dot(0, 64, 9, SKIN2); ctx.restore(); }
+  ctx.fillStyle = SKIN2; ctx.fillRect(-9, -170, 18, 16);
+  dot(0, -192, 28, SKIN2);
+  ctx.beginPath(); ctx.arc(0, -196, 29, Math.PI * 1.02, Math.PI * 1.98); ctx.fillStyle = HAIR; ctx.fill();
+  rr(-28, -206, 50, 12, 6, HAIR);
+  dot(13, -192, 4, INK);
+  ctx.strokeStyle = INK; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.arc(10, -182, 8, Math.PI * .2, Math.PI * .8); ctx.stroke();
+  ctx.restore();
+}
+
+// ---------- Story positions ----------
+function samX(t) {
+  if (t < 4.6) return lerp(125, 1360, seg(t, 1.2, 4.6));
+  if (t < 13.6) return 1360;
+  return lerp(5470, 5662, seg(t, 13.6, 14.7));
+}
+function busX(t) {
+  if (t < 4) return -2000;                               // not here yet
+  if (t < 6.2) return lerp(600, 1230, o3(seg(t, 4, 5)));   // pulls in from just out of frame
+  if (t < 14.2) return lerp(1230, 5340, io3(seg(t, 6.2, 13.33)));
+  return lerp(5340, 7400, i3(seg(t, 14.2, 15.6)));
+}
+const carY = t => lerp(GROUND, GROUND - 11 * FH, io3(seg(t, 15.83, 19.6)));   // elevator car's floor
+const LAPX = 5786, LAPY = -1620;                                              // laptop screen, floor 12
+
+// ---------- Camera ----------
+function mix(a, b, e) { return { x: lerp(a.x, b.x, e), y: lerp(a.y, b.y, e), z: Math.exp(lerp(Math.log(a.z), Math.log(b.z), e)) }; }
+const STREET_Y = 380, STREET_Z = 1.15;
+const LAPCAM = { x: LAPX + 46, y: LAPY + 26, z: 4.2 }, OFFICE = { x: 5850, y: -1606, z: 3.1 }, WIDE = { x: 4750, y: -420, z: .33 };
+function camAt(t) {
+  const walkCam = tt => ({ x: Math.max(420, samX(tt) + 260), y: STREET_Y, z: STREET_Z });
+  const busCam = tt => ({ x: busX(tt) + 150, y: STREET_Y, z: STREET_Z });
+  const carCam = tt => ({ x: 5720, y: carY(tt) - 110, z: 1.6 });
+  if (t < 5.8) return walkCam(t);
+  if (t < 10) return mix(walkCam(5.8), busCam(t), io3(seg(t, 5.8, 6.6)));
+  if (t < 12) return mix(busCam(t), LAPCAM, io3(seg(t, 10, 10.9)));
+  if (t < 13) return mix(LAPCAM, busCam(t), io3(seg(t, 12, 12.9)));
+  if (t < 14.8) return mix(busCam(13), { x: 5560, y: STREET_Y, z: STREET_Z }, io3(seg(t, 13, 13.6)));
+  if (t < 20) return mix({ x: 5560, y: STREET_Y, z: STREET_Z }, carCam(t), io3(seg(t, 14.8, 15.6)));
+  if (t < 25) return mix(carCam(20), OFFICE, io3(seg(t, 20, 20.7)));
+  return mix(OFFICE, WIDE, io3(seg(t, 25, 26.6)));
+}
+// parallax: a layer at depth f moves and scales f as much as the street
+function layer(c, f) {
+  const z = Math.pow(c.z, f);
+  ctx.translate(540, 540); ctx.scale(z, z); ctx.translate(-c.x * f, -(GROUND + (c.y - GROUND) * f));
+}
+
+// ---------- City ----------
+const FAR = (() => { const r = rng(5), a = []; for (let x = -2200; x < 4200; x += 70 + r() * 90) a.push([x, 90 + r() * 90, 220 + r() * 520]); return a; })();
+const MID = (() => { const r = rng(9), a = []; for (let x = -1800; x < 6200; x += 190 + r() * 140) a.push([x, 140 + r() * 70, 300 + r() * 700]); return a; })();
+const NEAR = (() => { const r = rng(13), a = []; for (let x = 1750; x < 5350; x += 290 + r() * 120) a.push([x, 220 + r() * 50, 420 + r() * 900]); return a; })();
+function farLayer(c) {
+  ctx.save(); layer(c, .25); ctx.fillStyle = TEAL_T;
+  FAR.forEach(([x, w, h]) => ctx.fillRect(x, GROUND - h, w, h + 2000));
+  ctx.restore();
+}
+function windows(x, y, w, h, seed, beat, lit) {
+  const cols = Math.max(2, Math.floor((w - 24) / 34)), rows = Math.floor((h - 30) / 44), gx = (w - cols * 22) / (cols + 1);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const on = lit && ((seed * 7 + r * 3 + c * 5 + beat) % 9 === 0);
+    ctx.fillStyle = on ? CORAL : TEAL_T;
+    ctx.fillRect(x + gx + c * (22 + gx), y + 24 + r * 44, 22, 26);
+  }
+}
+function midLayer(c, t) {
+  const beat = Math.floor(t / BEAT);
+  ctx.save(); layer(c, .55);
+  MID.forEach(([x, w, h], i) => { ctx.fillStyle = TEAL_M; ctx.fillRect(x, GROUND - h, w, h + 2000); });
+  ctx.restore();
+}
+function nearBuildings(t) {
+  const beat = Math.floor(t / BEAT);
+  NEAR.forEach(([x, w, h], i) => { ctx.fillStyle = i % 2 ? TEAL : '#24716C'; ctx.fillRect(x, GROUND - h, w, h); windows(x, GROUND - h, w, h - 60, i, beat, true); });
+}
+function home(t) {
+  rr(-120, GROUND - 330, 460, 330, [16, 16, 0, 0], CORAL_T);
+  rr(-140, GROUND - 350, 500, 30, 10, CORAL);
+  for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) if (!(r === 1 && c === 1)) rr(-90 + c * 105, GROUND - 290 + r * 120, 60, 72, 6, r === 0 && c === 2 && t < 1 ? CORAL : TEAL_T, INK, 3);
+  const open = o3(seg(t, .85, 1.15)) * (1 - o3(seg(t, 1.6, 1.9)));
+  rr(95, GROUND - 120, 64, 120, [8, 8, 0, 0], INK);
+  rr(95, GROUND - 120, 64 * (1 - open * .85), 120, [8, 8, 0, 0], TEAL);
+}
+function street(c, t) {
+  ctx.fillStyle = TEAL_T; ctx.fillRect(-3000, GROUND, 12000, 44);
+  ctx.fillStyle = INK; ctx.fillRect(-3000, GROUND + 44, 12000, 170);
+  ctx.fillStyle = OFF; for (let x = -3000; x < 9000; x += 120) ctx.fillRect(x, GROUND + 124, 60, 8);
+  ctx.fillStyle = TEAL_T; ctx.fillRect(-3000, GROUND + 214, 12000, 4000);
+}
+function props() {
+  for (let x = 520; x < 5400; x += 460) {
+    if (x > 1250 && x < 1500) continue;
+    ctx.fillStyle = INK; ctx.fillRect(x - 6, GROUND - 120, 12, 120); dot(x, GROUND - 150, 52, TEAL); dot(x - 30, GROUND - 120, 36, '#24716C');
+  }
+  // bus stop
+  ctx.fillStyle = INK; ctx.fillRect(1440, GROUND - 210, 8, 210); dot(1444, GROUND - 214, 26, TEAL);
+  txt('BUS', 1444, GROUND - 207, 15, OFF, 800, 'center');
+  rr(1180, GROUND - 190, 230, 12, 6, INK); ctx.fillStyle = 'rgba(214,234,231,.8)'; ctx.fillRect(1190, GROUND - 178, 210, 120);
+}
+function bus(t) {
+  const x = busX(t), y = GROUND + 30;
+  ctx.save(); ctx.translate(x, y);
+  rr(-190, -170, 380, 150, 26, CORAL);
+  rr(-190, -60, 380, 20, [0, 0, 26, 26], CORAL_D);
+  for (let k = 0; k < 4; k++) rr(-168 + k * 74, -148, 60, 52, 8, OFF);
+  rr(112, -148, 52, 110, 8, TEAL);                          // door, front right
+  rr(130, -190, 50, 26, 6, INK); txt('12', 155, -170, 18, OFF, 800, 'center');
+  if (t > 5.8 && t < 13.6) {                               // Sam in the front window
+    ctx.save(); ctx.beginPath(); ctx.rect(54, -148, 60, 52); ctx.clip();
+    dot(84, -112, 20, SKIN2); ctx.beginPath(); ctx.arc(84, -115, 21, Math.PI, 0); ctx.fillStyle = HAIR; ctx.fill();
+    rr(60, -96, 50, 30, 12, TEAL); ctx.restore();
+  }
+  [-110, 110].forEach(wx => { dot(wx, -20, 30, INK); dot(wx, -20, 12, TEAL_T); });
+  ctx.restore();
+}
+
+// ---------- The tower: elevator cutaway and the HR office on floor 12 ----------
+function laptopUI(t) {
+  const x = LAPX, y = LAPY, done = o3(seg(t, 23.33, 23.6)), ck = o3(seg(t, 22.5, 22.75));
+  rr(x - 4, y - 4, 98, 64, 5, INK); ctx.fillStyle = OFF; ctx.fillRect(x, y, 90, 56);
+  txt("Who's missing what", x + 5, y + 9, 5.6, INK, 800);
+  const rows = [['Sam Rivera', done ? 'All done' : 'I-9 due today', 'late'], ['Jordan Kim', 'W-4 due Thu', 'soon'], ['Priya Mehta', 'All done', 'done']];
+  rows.forEach(([n, s, k], i) => {
+    const ry = y + 14 + i * 14;
+    rr(x + 3, ry, 84, 12, 3, i === 0 && t > 22.5 && t < 23.6 ? CORAL_T : PAPER);
+    const cx = x + 9, cy = ry + 6;
+    if (k === 'late') { dot(cx, cy, 3.2, CORAL); if (done) { dot(cx, cy, 3.2 * done, TEAL); } }
+    else if (k === 'soon') { ctx.beginPath(); ctx.arc(cx, cy, 2.6, 0, 7); ctx.strokeStyle = CORAL; ctx.lineWidth = 1.2; ctx.stroke(); }
+    else dot(cx, cy, 3.2, TEAL);
+    txt(n, x + 15, ry + 5.6, 4.6, INK, 700);
+    txt(s, x + 15, ry + 10.4, 3.8, k === 'late' && !done ? CORAL : TEAL, 600);
+    if (i === 0) { rr(x + 77, ry + 3, 6, 6, 1.5, ck ? TEAL : PAPER, ck ? null : INK, .8); if (ck) check(x + 80, ry + 6, 3.6, OFF, .9, ck); }
+  });
+}
+function cursorW(t) {
+  if (t < 21.8 || t > 24) return;
+  const keys = [[21.8, LAPX + 120, LAPY + 70], [22.35, LAPX + 81, LAPY + 21], [23.4, LAPX + 81, LAPY + 21], [24, LAPX + 130, LAPY + 90]];
+  let i = 0; while (i < keys.length - 2 && t >= keys[i + 1][0]) i++;
+  const [ta, xa, ya] = keys[i], [tb, xb, yb] = keys[i + 1], e = io3(seg(t, ta, tb));
+  const x = lerp(xa, xb, e), y = lerp(ya, yb, e), p = seg(t, 22.5, 22.85);
+  if (p > 0 && p < 1) { ctx.beginPath(); ctx.arc(x, y, lerp(1.5, 9, o3(p)), 0, 7); ctx.strokeStyle = CORAL; ctx.lineWidth = 1.2 * (1 - p); ctx.stroke(); }
+  const s = t >= 22.5 && t < 22.62 ? .26 : .32;
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.beginPath(); [[0, 0], [0, 34], [9, 26], [15, 40], [21, 37], [15, 24], [26, 24]].forEach(([a, b], k) => k ? ctx.lineTo(a, b) : ctx.moveTo(a, b));
+  ctx.closePath(); ctx.fillStyle = INK; ctx.fill(); ctx.strokeStyle = OFF; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
+}
+function tower(t) {
+  const X = 5600, W = 400, TOP = GROUND - 13 * FH;
+  rr(X, TOP, W, GROUND - TOP, [18, 18, 0, 0], INK);
+  rr(X + 150, TOP - 70, 100, 70, 8, INK); ctx.fillStyle = CORAL; ctx.fillRect(X + 194, TOP - 130, 12, 60);
+  for (let n = 1; n <= 13; n++) {
+    const fy = GROUND - n * FH;
+    for (let c = 0; c < 4; c++) if (!(n === 12)) rr(X + 132 + c * 64, fy + 40, 44, 120, 6, TEAL);
+    ctx.fillStyle = '#0F3331'; ctx.fillRect(X + 120, fy + FH - 6, W - 130, 6);
+  }
+  // elevator shaft cutaway
+  ctx.fillStyle = TEAL_T; ctx.fillRect(X + 12, GROUND - 12 * FH, 100, 12 * FH);
+  ctx.fillStyle = TEAL_M; for (let n = 1; n < 12; n++) ctx.fillRect(X + 12, GROUND - n * FH - 3, 100, 6);
+  const cy = carY(t), fl = clamp(Math.round((GROUND - cy) / FH) + 1, 1, 12);
+  rr(X + 17, cy - 172, 90, 172, 8, CORAL);
+  rr(X + 23, cy - 160, 78, 156, 6, CORAL_T);
+  if (t >= 14.9 && t < 20.15) sam(X + 62, cy - 4, .78);
+  rr(X + 22, cy - 214, 80, 34, 8, INK); txt(String(fl), X + 62, cy - 188, 24, CORAL, 800, 'center');
+  // lobby door
+  rr(X + 40, GROUND - 130, 60, 130, [6, 6, 0, 0], t > 14.2 && t < 15 ? INK : TEAL);
+  // HR office, floor 12
+  const oy = GROUND - 12 * FH;
+  ctx.fillStyle = OFF; ctx.fillRect(X + 122, oy, 268, FH);
+  ctx.fillStyle = TEAL_T; ctx.fillRect(X + 122, oy + 188, 268, 12);
+  rr(X + 300, oy + 22, 74, 56, 6, TEAL_T, TEAL_M, 3);
+  manager(5935, oy + 70, .3, t > 23.33);
+  rr(5770, oy + 145, 210, 14, 4, TEAL); ctx.fillStyle = TEAL; ctx.fillRect(5780, oy + 159, 10, 29); ctx.fillRect(5960, oy + 159, 10, 29);
+  rr(LAPX - 10, LAPY + 62, 114, 5, 2, INK);
+  laptopUI(t);
+  if (t >= 20) {
+    const p = seg(t, 20.15, 21), x = lerp(X + 62, 5748, io3(p));
+    sam(x, oy + 188, .78, { walk: p > 0 && p < 1 ? (t - 20.15) * 10 : null, card: t > 20.9 && t < 21.6 });
+    if (t >= 21.6) { const q = o3(seg(t, 21.6, 21.9)); rr(lerp(5768, 5900, q), lerp(oy + 46, oy + 136, q), 26, 16, 3, CORAL, INK, 1.5); }
+  }
+  cursorW(t);
+}
+
+// ---------- The whole city, from the street camera ----------
+function world(t, c) {
+  ctx.save(); layer(c, 1);
+  nearBuildings(t); home(t); tower(t); street(c, t); props(); bus(t);
+  if (t > .95 && t < 5.8) {
+    const x = samX(t), walking = t > 1.2 && t < 4.6;
+    sam(x, GROUND + 6, 1, { walk: walking ? (t - 1.2) * 9 : null, phone: t > 2.4 && t < 4.4 });
+    if (t > 2.5 && t < 5.4) {                               // Paper Chase's text pops over his head
+      const p = o5(seg(t, 2.5, 2.8)), q = io3(seg(t, 5, 5.4));
+      ctx.save(); ctx.translate(x + 30, GROUND - 270 - q * 120); ctx.scale(p, p);
+      rr(-160, -40, 320, 74, 22, TEAL); ctx.beginPath(); ctx.moveTo(-40, 32); ctx.lineTo(-62, 56); ctx.lineTo(-14, 32); ctx.fill();
+      txt('I-9 due today. Bring ID.', 0, 6, 25, OFF, 800, 'center'); ctx.restore();
+    }
+  }
+  if (t >= 13.6 && t < 14.7) sam(samX(t), GROUND + 6, 1, { walk: (t - 13.6) * 9 });
+  ctx.restore();
+}
+
+// ---------- The close: Sam's dot becomes the badge ----------
+const TRAIL = [[-700, -150], [-92, 8], [-30, 66], [66, -42]];
+function trailPoint(d) {
+  for (let i = 0; i < TRAIL.length - 1; i++) {
+    const [ax, ay] = TRAIL[i], [bx, by] = TRAIL[i + 1], l = Math.hypot(bx - ax, by - ay);
+    if (d <= l || i === TRAIL.length - 2) { const k = Math.min(1, d / l); return [lerp(ax, bx, k), lerp(ay, by, k), Math.atan2(by - ay, bx - ax)]; }
+    d -= l;
+  }
+}
+const TRAIL_LEN = TRAIL.slice(1).reduce((a, p, i) => a + Math.hypot(p[0] - TRAIL[i][0], p[1] - TRAIL[i][1]), 0);
+function logoMark(R, d) {
+  dot(0, 0, R, TEAL);
+  ctx.save(); ctx.scale(R / 150, R / 150);
+  ctx.save(); ctx.beginPath(); ctx.arc(0, 0, 150, 0, Math.PI * 2); ctx.clip();
+  const first = Math.hypot(TRAIL[1][0] - TRAIL[0][0], TRAIL[1][1] - TRAIL[0][1]);
+  for (let s = first; s <= d; s += 21) { const [x, y] = trailPoint(s); dot(x, y, 6.5, OFF); }
+  ctx.restore();
+  const [px, py, a] = trailPoint(d);
+  ctx.save(); ctx.translate(px, py); ctx.rotate(a);
+  ctx.beginPath(); ctx.moveTo(48, 0); ctx.lineTo(-38, -36); ctx.lineTo(-14, 0); ctx.closePath(); ctx.fillStyle = CORAL; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(48, 0); ctx.lineTo(-14, 0); ctx.lineTo(-30, 30); ctx.closePath(); ctx.fillStyle = CORAL_D; ctx.fill();
+  ctx.strokeStyle = OFF; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(44, 0); ctx.lineTo(-12, 0); ctx.stroke();
+  ctx.restore(); ctx.restore();
+}
+function close(t, c) {
+  const e = io3(seg(t, 26.67, 27.5));
+  const sx = (LAPX + 9 - c.x) * c.z + 540, sy = (LAPY + 20 - c.y) * c.z + 540;
+  const R = Math.exp(lerp(Math.log(Math.max(1.2, 3.2 * c.z)), Math.log(150), e));
+  ctx.save(); ctx.translate(lerp(sx, 540, e), lerp(sy, 400, e));
+  if (t < 27.3) dot(0, 0, R, TEAL); else logoMark(R, o3(seg(t, 27.3, 28)) * TRAIL_LEN);
+  ctx.restore();
+  const words = APP.split(' '), last = words.pop();
+  line(words.length ? [[words.join(' ') + ' ', INK], [last, CORAL]] : [[last, CORAL]], 680, 128, 27.5, 99, t, { w: 900, maxW: 940 });
+  line([['Stop chasing paper.', TEAL]], 768, 44, 28.33, 99, t, { w: 600 });
+  if (t > 29) {
+    const p = o5(seg(t, 29, 29.4)), w = lerp(84, 380, p);
+    ctx.save(); rr(540 - w / 2, 838, w, 84, 42, CORAL); ctx.clip();
+    txt('Try the demo', 540, 892, 34, OFF, 800, 'center'); ctx.restore();
+  }
+}
+
+// ---------- Timeline ----------
+function seek(t) {
+  t = clamp(t, 0, DUR);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = OFF; ctx.fillRect(0, 0, S, S);
+  const c = camAt(t), drop = io3(seg(t, 26.67, 27.5)) * 1300;   // at the end the city drops out of frame
+  ctx.save(); ctx.translate(0, drop);
+  dot(850, 230 + (1 - o3(seg(t, 0, 3))) * 140, 64, CORAL);       // the morning sun comes up
+  farLayer(c); midLayer(c, t); world(t, c);
+  ctx.restore();
+  caption("Sam's first day.", .42, 2.4, t);
+  caption('Paper Chase already texted him.', 3.33, 5.75, t);
+  caption('No chasing. No guessing.', 6.67, 9.8, t);
+  caption('Meanwhile, at HR…', 10, 11.6, t);
+  caption("One form left: Sam's I-9.", 11.67, 12.9, t, CORAL_D);
+  caption('Going up.', 15.83, 19.5, t);
+  caption('Floor 12.', 20, 21.6, t);
+  caption('Turned in.', 21.67, 23.3, t, TEAL);
+  caption('Day one, done.', 23.33, 25.8, t, TEAL);
+  if (t >= 26.67) close(t, c);
+}
+
+// ---------- Fonts first, then the first frame ----------
+window.ready = Promise.all([document.fonts.load(font(40, 900)), document.fonts.load(font(40, 600))])
+  .then(() => document.fonts.ready).then(() => { seek(8); return true; });
+window.seek = seek;
+
+// ---------- Full-screen playback (click to play/pause) ----------
+const audio = document.getElementById('mix');
+let playing = false, t0 = 0;
+function frame() {
+  if (!playing) return;
+  const t = audio.readyState >= 2 && !audio.paused ? audio.currentTime : (performance.now() - t0) / 1000;
+  seek(t);
+  if (t >= DUR) { playing = false; return; }
+  requestAnimationFrame(frame);
+}
+cv.addEventListener('click', async () => {
+  await window.ready;
+  if (playing) { playing = false; audio.pause(); return; }
+  playing = true; audio.currentTime = 0; t0 = performance.now();
+  try { await audio.play(); } catch (e) { /* no audio file yet: play silently */ }
+  if (cv.requestFullscreen && !document.fullscreenElement) cv.requestFullscreen().catch(() => {});
+  requestAnimationFrame(frame);
+});
+</script>
+</body>
+</html>
