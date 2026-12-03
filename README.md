@@ -2,6 +2,7 @@
 
 **Stop chasing paper.** Planning, research, and marketing for Paper Chase, an app that keeps track of new-hire onboarding paperwork and due dates.
 
+- **The website:** https://diawna11-web.github.io/module4-app/website/ (built from [web-page.md](web-page.md); source in [website/](website/))
 - **The app:** https://diawna11-web.github.io/paper-chase/ (code at [diawna11-web/paper-chase](https://github.com/diawna11-web/paper-chase))
 
 ## Plan and research
